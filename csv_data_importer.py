@@ -47,7 +47,7 @@ def norm(v):
 def parse_date(v):
  if isinstance(v, datetime): return v.date()
  if isinstance(v, date): return v
- for f in ('%m/%d/%Y','%m/%d/%y','%Y-%m-%d','%Y/%m/%d'):
+ for f in ('%m/%d/%Y','%m/%d/%y','%Y-%m-%d','%Y/%m/%d','%m-%d-%Y','%m-%d-%y','%d-%m-%Y','%d/%m/%Y'):
   try:return datetime.strptime(str(v).strip(),f).date()
   except ValueError:pass
  return None
@@ -57,10 +57,10 @@ def duration_minutes(v):
  if not s:return None
  m=re.fullmatch(r'(\d+):([0-5]?\d):([0-5]?\d)',s)
  if m:
-  h,mi,se=map(int,m.groups()); return round(h*60+mi+se/60,4)
+  h,mi,se=map(int,m.groups()); return round(h*60+mi+se/60,1)
  m=re.fullmatch(r'(\d+):([0-5]?\d)',s)
  if m:
-  mi,se=map(int,m.groups()); return round(mi+se/60,4)
+  mi,se=map(int,m.groups()); return round(mi+se/60,1)
  try:return float(s)
  except ValueError:return s
 
@@ -104,6 +104,9 @@ def parse_csv(path):
  if not result.keys()-{'category_values','source_file'} and not totals:raise ValueError('No recognizable metadata or category values found.')
  result['_date_sort']=parse_date(result.get('date'))
  result['_day_sort']=str(result.get('day','')).strip()
+ if result['_date_sort']:
+  result['day of week']=result['_date_sort'].strftime('%A')
+ result['supplier']='HCLTech'
  return result
 
 def header_map(ws,hr,sc):
@@ -115,14 +118,6 @@ def ensure_extra_headers(ws,hr,sc):
  if 'driver id' in hm and 'drive id' not in hm:
   ws.cell(hr,hm['driver id']).value='Drive ID'
   hm=header_map(ws,hr,sc)
- for name in ('Driver','Annotator'):
-  if norm(name) not in hm:
-   col=ws.max_column+1; cell=ws.cell(hr,col,name)
-   if col>1:
-    src=ws.cell(hr,col-1); 
-    if src.has_style: cell._style=copy(src._style)
-   cell.font=copy(ws.cell(hr,sc).font); cell.alignment=copy(ws.cell(hr,sc).alignment)
-   hm[norm(name)]=col
  return hm
 
 def copy_row_style(ws,source_row,target_row,max_col):
@@ -141,7 +136,7 @@ def write_group(ws, cfg, reports):
   for c in range(sc,maxc+1): ws.cell(r,c).value=None
   for c in range(sc,maxc+1):
    cell=ws.cell(r,c)
-   if cell.fill and cell.fill.fill_type: cell.fill=copy(ws.cell(first,c).fill)
+   cell.fill=PatternFill(fill_type='solid', fgColor='FFFFFFFF')
  # sort chronologically, then by day label, then original order
  ordered=sorted(enumerate(reports),key=lambda x:(x[1]['_date_sort'] or date.max,x[1]['_day_sort'],x[0]))
  groups=[]
@@ -159,19 +154,24 @@ def write_group(ws, cfg, reports):
     col=hm.get(norm(field))
     if col:
      if field=='date' and parse_date(value): value=parse_date(value)
-     if field=='total drive time': value=duration_minutes(value)
+     if field=='total drive time':
+      mins=duration_minutes(value)
+      if isinstance(mins,(int,float)):
+       value=round(float(mins)/1440,10)
+       ws.cell(row,col).number_format='[h]:mm:ss'
      ws.cell(row,col).value=value
    for field,value in rep['category_values'].items():
     col=hm.get(norm(field))
-    if col:ws.cell(row,col).value=round(value,4)
+    if col:
+     ws.cell(row,col).value=round(value,1)
+     ws.cell(row,col).number_format='0.0'
    # Week intentionally stays blank.
    if hm.get('week'):ws.cell(row,hm['week']).value=None
    data_rows.append(row);row+=1
   summary_row=row; copy_row_style(ws,first,summary_row,maxc)
   # Full-width separator row with distinct fill.
-  fill=PatternFill('solid',fgColor='D9EAD3')
   for c in range(sc,maxc+1):
-   cell=ws.cell(summary_row,c);cell.fill=fill;cell.font=Font(name='Arial',size=10,bold=True,color='274E13')
+   ws.cell(summary_row,c).fill=PatternFill(fill_type='solid', fgColor='FFFFFFFF')
   label_col=sc
   ws.cell(summary_row,label_col).value=f"DAY {daylabel or (daydate.isoformat() if daydate else 'TOTAL')} TOTAL"
   for category in CATEGORY_COLUMNS:
@@ -182,7 +182,26 @@ def write_group(ws, cfg, reports):
     ws.cell(summary_row,col).number_format='0.##'
   if hm.get('week'):ws.cell(summary_row,hm['week']).value=None
   row+=1
- # Keep worksheet print area/data bounds sensible; blank spacer row separates groups by design.
+ # Auto-size every used column from actual cell values, including imported long location strings.
+ # No fixed width cap: each column expands to fit its longest value; rows remain single-line.
+ for c in range(sc, maxc + 1):
+  header_text=str(ws.cell(hr,c).value or '')
+  longest=len(header_text)
+  for rr in range(first, row):
+   value=ws.cell(rr,c).value
+   if value is None: continue
+   if isinstance(value, datetime): text_value=value.strftime('%m/%d/%Y %H:%M:%S')
+   elif isinstance(value, date): text_value=value.strftime('%m/%d/%Y')
+   else: text_value=str(value)
+   longest=max(longest, len(text_value))
+  ws.column_dimensions[ws.cell(1,c).column_letter].width=max(12, longest + 2)
+ # White fill for imported/data area; do not modify header styling.
+ for rr in range(first, row):
+  for cc in range(sc, maxc + 1):
+   ws.cell(rr,cc).fill=PatternFill(fill_type='solid', fgColor='FFFFFFFF')
+   ws.cell(rr,cc).alignment = copy(ws.cell(rr,cc).alignment)
+   ws.cell(rr,cc).alignment = copy(ws.cell(rr,cc).alignment)
+   ws.cell(rr,cc).alignment = ws.cell(rr,cc).alignment.copy(wrap_text=False)
 
 def sync_many(csv_paths, workbook_path):
  reports=[parse_csv(p) for p in csv_paths]
