@@ -94,8 +94,8 @@ def process_csvs():
         return {"error": "Select at least one CSV file."}, 400
     if SOURCE_WORKBOOK is None:
         return {"error": "Tracker template is missing. Keep DataTrackingtool_TwoSheet_Template.xlsx in the same folder as app.py."}, 500
-
-    work_dir = Path(tempfile.mkdtemp(prefix="datatrackingtool_"))
+        
+work_dir = Path(tempfile.mkdtemp(prefix="datatrackingtool_"))
     workbook_copy = work_dir / "DataTrackingtool_Output.xlsx"
     shutil.copy2(SOURCE_WORKBOOK, workbook_copy)
 
